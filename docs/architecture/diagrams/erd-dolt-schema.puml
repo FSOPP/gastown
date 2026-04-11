@@ -1,0 +1,247 @@
+@startuml erd_dolt_schema
+title Gastown — Data Model (Beads + State Files + Events)
+
+' ── Beads Schema (Git-backed structured data) ──
+package "Beads Store (.beads/)" #LightBlue {
+    entity "Issue" as ISSUE {
+        * id : string <<PK>>
+        --
+        title : string
+        type : enum (task|bug|feature|epic|chore|decision|message|event|convoy|question|docs)
+        status : enum (open|in_progress|closed|staged_*)
+        priority : int (P0-P4)
+        assignee : string
+        labels : []string
+        created_at : time.Time
+        updated_at : time.Time
+        closed_at : time.Time
+    }
+    
+    entity "Dependency" as DEP {
+        * from_id : string <<FK>>
+        * to_id : string <<FK>>
+        --
+        type : enum (blocks|conditional-blocks|waits-for|merge-blocks|parent-child)
+    }
+    
+    entity "AgentBead" as ABEAD {
+        * id : string <<PK>>
+        --
+        agent_name : string
+        rig : string
+        issue_id : string <<FK>>
+        state : enum (working|idle|done|stuck|zombie)
+        branch : string
+        exit : string
+        agent_fields : AgentFields
+    }
+    
+    entity "MailBead" as MBEAD {
+        * id : string <<PK>>
+        --
+        from : string
+        to : string
+        subject : string
+        body : string
+        timestamp : time.Time
+        labels : []string
+        ' Labels encode: delivery:pending|acked,
+        ' delivery-acked-by:<name>, read, etc.
+    }
+    
+    entity "MergeRequest" as MR {
+        * id : string <<PK>>
+        --
+        branch : string
+        target : string
+        source_issue : string <<FK>>
+        worker : string
+        rig : string
+        priority : int
+        retry_count : int
+        convoy_id : string <<FK>>
+        phase : MRPhase
+        pre_verified : bool
+        blocked_by : []string
+        created_at : time.Time
+        updated_at : time.Time
+    }
+    
+    ISSUE ||--o{ DEP : "from_id"
+    ISSUE ||--o{ DEP : "to_id"
+    ISSUE ||--o| ABEAD : "issue_id"
+    ISSUE ||--o| MR : "source_issue"
+    ISSUE ||--o{ MBEAD : "via labels"
+}
+
+' ── State Files (JSON persisted to filesystem) ──
+package "State Files (.runtime/)" #LightYellow {
+    entity "Heartbeat" as HB {
+        * file : heartbeat.json
+        --
+        timestamp : time.Time
+        cycle : int64
+        last_action : string
+        healthy_agents : int
+        unhealthy_agents : int
+    }
+    
+    entity "HealthCheckState" as HCS {
+        * file : health_check.json
+        --
+        agents : map[string]*AgentHealthState
+        last_updated : time.Time
+        ' Per agent: consecutive_failures,
+        ' force_kill_count, last_ping_time
+    }
+    
+    entity "PauseState" as PS {
+        * file : pause.json
+        --
+        paused : bool
+        reason : string
+        paused_at : time.Time
+        paused_by : string
+    }
+    
+    entity "RedispatchState" as RDS {
+        * file : redispatch.json
+        --
+        convoys : map[string]*BeadRedispatchState
+        last_updated : time.Time
+        ' Per bead: attempts[], cooldown,
+        ' last_escalation_time
+    }
+    
+    entity "FeedStrandedState" as FSS {
+        * file : feed_stranded.json  
+        --
+        convoys : map[string]*ConvoyFeedState
+        last_updated : time.Time
+    }
+    
+    entity "SessionHeartbeat" as SHB {
+        * file : <session>.heartbeat.json
+        --
+        timestamp : time.Time
+        state : enum (working|idle|exiting|stuck)
+        context : string
+        bead : string
+    }
+    
+    entity "NamePool" as NP {
+        * file : namepool.json
+        --
+        rig_name : string
+        theme : string
+        custom_names : []string
+        in_use : map[string]bool
+        overflow_next : int
+        max_size : int
+    }
+    
+    entity "MachineState" as MS {
+        * file : ~/.local/state/gastown/state.json
+        --
+        machine_id : string
+        disabled : bool
+        ' XDG Base Dir compliant
+    }
+}
+
+' ── ACP State Files ──
+package "Mayor State (mayor/)" #LightCoral {
+    entity "ACPPid" as APID {
+        * file : mayor-acp.pid
+        --
+        pid : int
+    }
+    
+    entity "ACPAgent" as AAGENT {
+        * file : mayor-acp.agent
+        --
+        agent_name : string
+    }
+}
+
+' ── Events Log ──
+package "Events (.events.jsonl)" #LightGreen {
+    entity "Event" as EVT {
+        * line : JSONL entry
+        --
+        type : string (23+ types)
+        timestamp : time.Time
+        payload : map[string]any
+        visibility : enum (audit-only|feed-visible)
+        ' Types: cmd_*, session_*, witness_patrol,
+        ' merge_queue_*, scheduler_dispatch_*, etc.
+    }
+    
+    entity "CuratedFeed" as FEED {
+        * file : ~/.feed.jsonl
+        --
+        ' Filtered subset of events
+        ' with visibility=feed-visible
+    }
+    
+    EVT ||--o| FEED : "filtered to"
+}
+
+' ── Nudge Queue ──
+package "Nudge Queue (.runtime/nudge_queue/)" #Wheat {
+    entity "QueuedNudge" as QN {
+        * file : <session>/<uuid>.json
+        --
+        sender : string
+        message : string
+        priority : string
+        timestamp : time.Time
+        expires_at : time.Time
+        deliver_after : time.Time
+    }
+}
+
+' ── Config Files ──
+package "Configuration" #Lavender {
+    entity "TownConfig" as TC {
+        * file : town.json
+        --
+        type : string
+        version : int
+        name : string
+        owner : string
+        agents : map[string]AgentPresetInfo
+        role_agents : map[string]string
+    }
+    
+    entity "RigConfig" as RC {
+        * file : rig.json (per rig)
+        --
+        type : string
+        version : int
+        name : string
+        git_url : string
+        default_branch : string
+        polecat_pool_size : int
+    }
+    
+    entity "OverseerConfig" as OC {
+        * file : overseer.json
+        --
+        name : string
+        email : string
+        username : string
+    }
+    
+    entity "RoleDefinition" as RD {
+        * file : roles/<name>.toml
+        --
+        role : string
+        scope : enum (town|rig)
+        session : SessionConfig
+        env : map[string]string
+        health : HealthConfig
+    }
+}
+
+@enduml

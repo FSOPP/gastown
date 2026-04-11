@@ -1,0 +1,106 @@
+@startuml seq_deacon_patrol
+title Deacon Patrol Cycle — Health Check & Recovery
+
+participant "Deacon\nSession" as DEACON
+participant "Heartbeat\nTracker" as HB
+participant "HealthCheck\nState" as HCS
+participant "PauseState" as PAUSE
+participant "RedispatchState" as RDS
+participant "FeedStranded\nState" as FSS
+participant "Witness" as WIT
+participant "Polecat\nSessions" as POLECATS
+participant "TMux" as TMUX
+participant "Events\nLog" as EVENTS
+
+== Patrol Cycle Start ==
+
+DEACON -> DEACON : Wake from sleep
+DEACON -> HB : TouchWithAction(townRoot, "patrol-start", healthy, unhealthy)
+HB -> HB : Write heartbeat.json\n{Timestamp, Cycle++, LastAction}
+
+== Step 1: Check Pause State ==
+
+DEACON -> PAUSE : IsPaused(townRoot)
+alt Paused
+    PAUSE --> DEACON : (true, PauseState{reason, pausedBy})
+    DEACON -> DEACON : Skip patrol, sleep
+else Not Paused
+    PAUSE --> DEACON : (false, nil)
+end
+
+== Step 2: Agent Health Check ==
+
+DEACON -> HCS : LoadHealthCheckState(townRoot)
+loop for each known agent
+    DEACON -> TMUX : Check session liveness
+    DEACON -> HCS : GetAgentState(agentID)
+    
+    alt Agent Responsive
+        HCS -> HCS : RecordResponse()\n{ConsecutiveFailures = 0}
+    else No Response
+        HCS -> HCS : RecordFailure()\n{ConsecutiveFailures++}
+        
+        alt ConsecutiveFailures >= threshold
+            alt In Cooldown
+                DEACON -> DEACON : Skip (cooldown remaining)
+            else Cooldown Expired
+                DEACON -> TMUX : Force-kill session
+                HCS -> HCS : RecordForceKill()\n{ForceKillCount++}
+                DEACON -> EVENTS : Log force-kill event
+            end
+        end
+    end
+end
+DEACON -> HCS : SaveHealthCheckState(townRoot, state)
+
+== Step 3: Check Stale Hooks ==
+
+DEACON -> DEACON : Scan for stale hooks\n(worktrees with no activity)
+note right of DEACON
+  Stale hook = git worktree exists
+  but no heartbeat or session activity
+  for extended period
+end note
+
+== Step 4: Feed Stranded Convoys ==
+
+DEACON -> FSS : LoadFeedStrandedState(townRoot)
+DEACON -> FSS : Check for convoys with\nunfed ready issues
+loop for each stranded convoy
+    DEACON -> FSS : GetConvoyState(convoyID)
+    DEACON -> DEACON : Trigger convoy feeding
+end
+DEACON -> FSS : SaveFeedStrandedState(townRoot, state)
+
+== Step 5: Redispatch Failed Beads ==
+
+DEACON -> RDS : LoadRedispatchState(townRoot)
+loop for each failed bead
+    DEACON -> RDS : GetBeadState(beadID)
+    
+    alt InCooldown
+        DEACON -> DEACON : Skip bead
+    else ShouldEscalate (maxAttempts exceeded)
+        DEACON -> DEACON : Escalate to Mayor
+        RDS -> RDS : RecordEscalation()
+    else Ready for Retry
+        DEACON -> DEACON : Redispatch to different rig
+        RDS -> RDS : RecordAttempt(targetRig)
+    end
+end
+DEACON -> RDS : SaveRedispatchState(townRoot, state)
+
+== Patrol Cycle End ==
+
+DEACON -> HB : TouchWithAction(townRoot, "patrol-complete", healthy, unhealthy)
+DEACON -> EVENTS : Log patrol-complete event
+DEACON -> DEACON : Sleep until next cycle
+
+note over DEACON
+  Heartbeat Staleness Detection:
+  • Fresh: < 5 min (healthy)
+  • Stale: 5-20 min (warn)
+  • VeryStale: > 20 min (restart needed)
+end note
+
+@enduml

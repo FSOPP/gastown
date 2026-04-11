@@ -1,0 +1,116 @@
+@startuml state_protocol
+title Gastown — MR Phase State Machine (Merge Request Lifecycle)
+
+[*] --> Ready : NewMergeReady()\nfrom Witness
+
+state "Ready" as READY #LightGreen {
+    state "Queued" as Q
+    state "Scored" as S
+    Q --> S : ScoreMR(priority,\nconvoyAge, retryCount)
+}
+
+READY --> Claimed : ClaimMR(workerID)
+note right : StaleClaimTimeout\nfor abandoned claims
+
+state "Claimed" as CLAIMED #LightBlue {
+    state "Worker Assigned" as WA
+}
+
+CLAIMED --> Preparing : Start preparation
+CLAIMED --> Ready : ReleaseMR()\n(timeout or failure)
+
+state "Preparing" as PREPARING #LightYellow {
+    state "Run Pre-Merge Gates" as RPG
+    state "Parallel Gate Execution" as PGE
+    RPG --> PGE : GatesParallel=true
+}
+
+PREPARING --> Prepared : All gates pass
+PREPARING --> Failed : Gate failure
+
+state "Prepared" as PREPARED #Cyan {
+    state "Ready for Merge" as RFM
+    state "Pre-Verified Check" as PVC
+    RFM --> PVC : Skip gates if\nPreVerified=true
+}
+
+PREPARED --> Merging : Begin merge
+
+state "Merging" as MERGING #Orange {
+    state "Single MR" as SINGLE
+    state "Batch Merge" as BATCH
+    state "Bisect on Failure" as BISECT
+    
+    SINGLE : Direct merge to target
+    BATCH : AssembleBatch() + BuildRebaseStack()
+    BISECT : Identify culprit in failed batch
+    
+    BATCH --> BISECT : Batch failure
+}
+
+MERGING --> Merged : Merge + push success
+MERGING --> Rejected : Conflict / rejected
+MERGING --> Failed : Merge error
+
+state "Merged" as MERGED #DarkGreen {
+    state "Branch Deleted" as BD
+    state "Notify Witness" as NW
+    state "Feed Convoy" as FC
+    NW : MERGED protocol message
+    FC : CONVOY_NEEDS_FEEDING\nif in convoy
+    NW --> BD : DeleteMergedBranches=true
+    NW --> FC : If ConvoyID set
+}
+
+MERGED --> [*]
+
+state "Rejected" as REJECTED #Salmon {
+    state "Send REWORK_REQUEST" as SRR
+    SRR : ConflictFiles + Instructions
+}
+
+REJECTED --> [*]
+note right of REJECTED : Terminal — requires\nnew MERGE_READY
+
+state "Failed" as FAILED #Red {
+    state "Retry Check" as RC
+    state "Send FIX_NEEDED" as SFN
+    
+    RC --> SFN : RetryCount < MaxRetryCount
+    RC --> [*] : Max retries exceeded
+    
+    SFN : FIX_NEEDED direct to polecat\n(in-place fix, no new MR needed)
+}
+
+FAILED --> Ready : Polecat re-submits\nMERGE_READY after fix
+
+note right of READY
+  **Priority Scoring:**
+  score = baseScore
+    + convoyAgeWeight * convoyAge
+    + priorityWeight * priority
+    - retryPenalty * retryCount
+    + mrAgeWeight * mrAge
+  
+  Higher score = processed first
+end note
+
+note right of MERGING
+  **Batch-then-Bisect:**
+  1. Assemble batch (MaxBatchSize)
+  2. BuildRebaseStack (sequential)
+  3. If batch merge fails:
+     → Binary search for culprit
+     → Merge non-culprits
+     → Send FIX_NEEDED to culprits
+end note
+
+note left of CLAIMED
+  **Anomaly Detection:**
+  • stale-claim: Claimed too long
+    (StaleClaimWarning → CriticalAfter)
+  • orphaned-branch: Branch exists
+    but no MR record
+end note
+
+@enduml

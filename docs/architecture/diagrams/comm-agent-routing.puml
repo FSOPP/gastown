@@ -1,0 +1,82 @@
+@startuml comm_agent_routing
+title Gastown — Inter-Agent Communication Routing
+
+' ── Agents ──
+node "Mayor\n(Global Coordinator)" as MAYOR #LightBlue
+node "Deacon\n(Daemon Supervisor)" as DEACON #Plum
+node "Witness\n(Per-Rig Lifecycle)" as WITNESS #LightGreen
+node "Refinery\n(Merge Queue)" as REFINERY #Orange
+node "Polecat\n(Worker Agent)" as POLECAT #LightYellow
+node "Crew\n(Human Worker)" as CREW #LightCoral
+node "Human\nOverseer" as HUMAN #White
+
+' ── Communication Channels ──
+queue "Mail\nRouter" as MAIL #LightGray
+queue "Nudge\nQueue" as NUDGE #LightGray
+database "Events\nLog" as EVENTS #LightGray
+
+' ── Mayor Interactions ──
+HUMAN --> MAYOR : start/stop/commands\n(TMux / ACP)
+MAYOR --> WITNESS : spawn witness\n(per-rig)
+MAYOR --> DEACON : spawn deacon\n(town-wide)
+DEACON --> MAYOR : escalation\n(redispatch exhausted)
+
+' ── Deacon Interactions ──
+DEACON --> WITNESS : health check\n(patrol cycle)
+DEACON --> POLECAT : force-kill\n(stuck detection)
+DEACON --> DEACON : patrol heartbeat\n(self-monitoring)
+
+' ── Witness ↔ Polecat ──
+WITNESS --> POLECAT : spawn session\n(TMux + work assignment)
+POLECAT --> WITNESS : POLECAT_DONE\n(via mail)
+WITNESS --> POLECAT : status check\n(heartbeat + zombie detect)
+POLECAT --> WITNESS : HELP\n(escalation request)
+
+' ── Witness ↔ Refinery (Protocol) ──
+WITNESS --> REFINERY : MERGE_READY\n(protocol via mail)
+REFINERY --> WITNESS : MERGED\n(protocol via mail)
+REFINERY --> WITNESS : REWORK_REQUEST\n(rebase needed)
+REFINERY --> POLECAT : FIX_NEEDED\n(direct to polecat)
+REFINERY --> DEACON : CONVOY_NEEDS_FEEDING\n(event-driven)
+
+' ── Crew ──
+CREW --> MAIL : send messages\n(gt mail send)
+CREW --> WITNESS : status reporting
+HUMAN --> CREW : direct work\n(TMux attach)
+
+' ── Infrastructure ──
+WITNESS --> MAIL : inbox polling\n(patrol cycle)
+REFINERY --> MAIL : outcome routing
+POLECAT --> MAIL : completion messages
+MAYOR --> MAIL : overseer notifications
+DEACON --> EVENTS : patrol events
+WITNESS --> EVENTS : lifecycle events
+REFINERY --> EVENTS : merge events
+POLECAT --> NUDGE : heartbeat signals
+MAIL --> NUDGE : interrupt delivery
+
+note right of MAIL
+  **Address Formats:**
+  rig/role → direct agent
+  rig/crew/name → crew member
+  rig/polecats/name → specific polecat
+  queue:name → claim-based
+  channel:name → broadcast
+  
+  **Delivery Modes:**
+  Queue → agent polls inbox
+  Interrupt → inject into session
+end note
+
+note right of EVENTS
+  **23+ Event Types:**
+  Commands, Sessions,
+  Witness Patrol, Merge Queue,
+  Scheduler Dispatch
+  
+  **Dual Layer:**
+  Raw: .events.jsonl
+  Curated: ~/.feed.jsonl
+end note
+
+@enduml

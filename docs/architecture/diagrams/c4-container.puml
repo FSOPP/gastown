@@ -1,0 +1,64 @@
+@startuml C4_Container_Gastown
+!include <C4/C4_Container>
+
+title Gas Town — C4 Container Diagram
+
+Person(human, "Human Operator", "Overseer / Product Owner")
+Person(crew_member, "Crew Member", "Human developer in long-lived session")
+
+System_Boundary(gastown, "Gas Town") {
+    Container(gt_cli, "gt CLI", "Go / Cobra", "Command-line orchestrator for all town operations")
+    Container(gt_proxy_server, "gt-proxy-server", "Go / HTTP", "ACP proxy server for IDE-agent communication")
+    Container(gt_proxy_client, "gt-proxy-client", "Go / HTTP", "ACP proxy client for agent connections")
+    Container(web_dashboard, "Web Dashboard", "Go / HTTP", "API server with concurrent command execution (max 12)")
+
+    Container(tmux_server, "TMux Server", "TMux 3.0+", "Persistent terminal multiplexer managing agent sessions")
+
+    ContainerDb(dolt_db, "Dolt Database", "Dolt / MySQL", "Git-backed versioned DB for beads, agent state, mail")
+    ContainerDb(beads_store, "Beads Store", ".beads/", "Git-backed structured data ledger for issue tracking")
+    ContainerDb(state_files, "State Files", "JSON / JSONL", "Heartbeat, pause, health check, redispatch state")
+    ContainerDb(events_log, "Events Log", ".events.jsonl", "Append-only JSONL audit trail + curated feed")
+
+    Container(mayor_session, "Mayor Agent", "Claude/Gemini/etc", "Global coordinator — session lifecycle, ACP/TMux dual-mode")
+    Container(deacon_session, "Deacon Agent", "Claude/Gemini/etc", "Daemon supervisor — patrol cycles, stuck detection")
+    Container(witness_session, "Witness Agent", "Claude/Gemini/etc", "Per-rig lifecycle manager — polecat health monitoring")
+    Container(refinery_session, "Refinery Agent", "Claude/Gemini/etc", "Per-rig merge queue — batch verification & merge")
+    Container(polecat_sessions, "Polecat Agents", "Claude/Gemini/etc", "Worker agents — ephemeral sessions, persistent identity")
+    Container(crew_sessions, "Crew Sessions", "Claude/Gemini/etc", "Long-lived human-controlled worker sessions")
+}
+
+System_Ext(github, "GitHub", "Source repository, issue tracking, PR management")
+System_Ext(otel_collector, "OpenTelemetry Collector", "OTLP HTTP traces, metrics, logs")
+
+' Human interactions
+Rel(human, gt_cli, "Executes commands", "Terminal")
+Rel(human, web_dashboard, "Views status / runs commands", "HTTP/Browser")
+Rel(crew_member, crew_sessions, "Works in session", "TMux attach")
+
+' CLI to agents
+Rel(gt_cli, mayor_session, "start/stop/status", "TMux / ACP")
+Rel(gt_cli, deacon_session, "start/stop/patrol", "TMux")
+Rel(gt_cli, witness_session, "start/stop/health", "TMux")
+Rel(gt_cli, refinery_session, "start/merge queue", "TMux")
+Rel(gt_cli, polecat_sessions, "sling/add/nuke", "TMux + Beads")
+Rel(gt_cli, tmux_server, "Session management", "TMux CLI (-L socket)")
+
+' Agent communication
+Rel(mayor_session, gt_proxy_server, "ACP protocol", "JSON-RPC stdio")
+Rel(witness_session, refinery_session, "MERGE_READY / MERGED", "Mail protocol")
+Rel(refinery_session, polecat_sessions, "FIX_NEEDED", "Mail protocol")
+Rel(deacon_session, witness_session, "Health checks", "Mail / Nudge")
+Rel(witness_session, polecat_sessions, "Spawn / Monitor", "TMux + Heartbeat")
+
+' Data stores
+Rel(gt_cli, dolt_db, "SQL queries", "MySQL driver")
+Rel(gt_cli, beads_store, "Issue CRUD", "bd/bv CLI")
+Rel(gt_cli, events_log, "Append events", "JSONL + flock")
+Rel(gt_cli, state_files, "Read/write state", "JSON files")
+
+' External
+Rel(gt_cli, github, "Push/Pull/PR", "Git + GitHub API")
+Rel(gt_cli, otel_collector, "Telemetry export", "OTLP HTTP")
+
+SHOW_LEGEND()
+@enduml

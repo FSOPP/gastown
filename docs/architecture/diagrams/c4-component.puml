@@ -1,0 +1,90 @@
+@startuml C4_Component_Gastown
+!include <C4/C4_Component>
+
+title Gas Town — C4 Component Diagram (internal/ packages)
+
+Container_Boundary(gt_cli, "gt CLI Binary") {
+
+    ' ── Command Layer ──
+    Component(cmd, "cmd/", "Cobra Commands", "289 files — 7 groups: Work, Agents, Comm, Services, Workspace, Config, Diag")
+
+    ' ── Core Agent Subsystems ──
+    Component(mayor, "mayor/", "Manager", "Global coordinator — dual-mode (TMux+ACP), session lifecycle")
+    Component(deacon, "deacon/", "Manager", "Daemon supervisor — patrol heartbeat, stuck detection, redispatch")
+    Component(witness, "witness/", "Manager", "Per-rig lifecycle — protocol handlers, zombie detection, mountain tracking")
+    Component(refinery, "refinery/", "Engineer + Manager", "Merge queue — batch-then-bisect, quality gates, priority scoring")
+    Component(polecat, "polecat/", "Manager + SessionManager", "Worker agents — persistent identity, ephemeral sessions, name pool")
+    Component(crew, "crew/", "Manager", "Long-lived human workers — file-locked operations")
+
+    ' ── Communication ──
+    Component(mail, "mail/", "Router + Mailbox + Resolver", "Persistent messaging — beads-backed, thread routing, two-phase delivery")
+    Component(protocol, "protocol/", "HandlerRegistry", "Wire format — MERGE_READY/MERGED/FIX_NEEDED/REWORK_REQUEST/CONVOY_NEEDS_FEEDING")
+    Component(nudge, "nudge/", "Queue + Poller", "Non-destructive turn-boundary delivery — file-based queue, TTL")
+    Component(mq, "mq/", "Queue", "Internal message queue for work scheduling")
+
+    ' ── Work Tracking ──
+    Component(convoy, "convoy/", "StoreResolver", "Work batch tracking — cross-rig resolution, reactive feeding")
+    Component(beads, "beads/", "Beads", "Git-backed structured data ledger — issue CRUD via bd/bv CLI")
+    Component(hooks_pkg, "hooks/", "Installer + Merger", "Claude Code settings.json management — role/rig override merging")
+    Component(formula, "formula/", "Parser", "TOML workflow templates — Convoy/Workflow/Expansion/Aspect types")
+
+    ' ── Infrastructure ──
+    Component(session, "session/", "SessionConfig + PrefixRegistry", "14-step session lifecycle, agent identity, beacon config")
+    Component(config, "config/", "TownConfig + AgentPresetInfo", "Agent registry, role definitions, ZFC operational thresholds")
+    Component(rig, "rig/", "Rig + Manager", "Project container — 4-layer config stacking, beads redirect, overlay")
+    Component(tmux, "tmux/", "Tmux", "TMux CLI wrapper — socket isolation, per-session nudge locks, FNV32a theming")
+    Component(acp, "acp/", "Proxy + Propeller", "Agent Communication Protocol — JSON-RPC stdio, event-driven propulsion")
+    Component(agent, "agent/", "StateManager[T]", "Generic state management, LocalProvider for ACP integration")
+    Component(scheduler, "scheduler/", "PlanDispatch + DispatchCycle", "Capacity governor — pure function planning, circuit breaker")
+    Component(events, "events/", "Logger", "23+ event types, dual-layer JSONL (raw + curated feed), flock sync")
+    Component(state, "state/", "MachineState", "XDG-compliant machine state, atomic writes, env override priority")
+    Component(git_pkg, "git/", "Git", "Git operations — worktree, merge, push, branch management")
+    Component(telemetry, "telemetry/", "Provider", "OpenTelemetry — traces, metrics, logs via OTLP HTTP")
+    Component(web, "web/", "Handler", "HTTP API — concurrent command limit (12), CSRF, same-origin")
+}
+
+' ── Key Dependency Flows ──
+Rel(cmd, mayor, "start/stop/status")
+Rel(cmd, deacon, "start/stop/patrol")
+Rel(cmd, witness, "start/stop")
+Rel(cmd, refinery, "start/merge")
+Rel(cmd, polecat, "sling/add/nuke")
+Rel(cmd, crew, "add/start/stop")
+Rel(cmd, convoy, "create/check/feed")
+Rel(cmd, mail, "send/inbox/read")
+Rel(cmd, rig, "add/list/start")
+
+' Agent → Infrastructure
+Rel(mayor, acp, "StartACP")
+Rel(mayor, session, "StartSession")
+Rel(mayor, tmux, "Session management")
+Rel(deacon, session, "Patrol lifecycle")
+Rel(witness, polecat, "Health monitoring")
+Rel(witness, protocol, "Message dispatch")
+Rel(refinery, protocol, "Merge outcomes")
+Rel(refinery, git_pkg, "Merge operations")
+Rel(polecat, git_pkg, "Worktree management")
+Rel(polecat, beads, "Agent bead state")
+Rel(polecat, session, "Session lifecycle")
+Rel(crew, tmux, "Session management")
+
+' Communication flows
+Rel(witness, mail, "Read inbox")
+Rel(refinery, mail, "Send outcomes")
+Rel(protocol, mail, "Message routing")
+Rel(nudge, tmux, "Session inject")
+Rel(acp, nudge, "Propeller events")
+
+' Config/State flows
+Rel(rig, config, "Load config")
+Rel(session, config, "Agent resolution")
+Rel(tmux, config, "Theme resolution")
+Rel(scheduler, config, "Capacity config")
+
+' Data flows
+Rel(convoy, beads, "Issue resolution")
+Rel(mail, beads, "Message persistence")
+Rel(events, state, "Machine state")
+
+SHOW_LEGEND()
+@enduml

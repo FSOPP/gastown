@@ -1,0 +1,85 @@
+@startuml seq_convoy_flow
+title Convoy Flow — Create → Assign → Track → Feed → Close
+
+actor "Mayor / CLI" as CLI
+participant "Beads\n(bd)" as BD
+participant "Convoy\nStoreResolver" as CSR
+participant "Witness" as WIT
+participant "Scheduler" as SCHED
+participant "Polecat\nManager" as PM
+participant "Refinery" as REF
+participant "Protocol" as PROTO
+
+== Phase 1: Convoy Creation ==
+
+CLI -> BD : bd create --type=convoy --title="Feature X"
+BD --> CLI : convoyID
+
+CLI -> BD : bd dep add <convoy> <issue1>
+CLI -> BD : bd dep add <convoy> <issue2>
+CLI -> BD : bd dep add <convoy> <issue3>
+note right of BD
+  Convoy tracks issues via
+  dependency edges. Types:
+  blocks, conditional-blocks,
+  waits-for, merge-blocks
+end note
+
+== Phase 2: Reactive Issue Dispatch ==
+
+CLI -> BD : bd update <convoy> --status=open
+CLI -> SCHED : PlanDispatch(convoy work)
+SCHED -> SCHED : Select ready issues:\n  open + no assignee +\n  not blocked + slingable type
+SCHED --> CLI : DispatchPlan{issue1 → rig1}
+
+CLI -> PM : Sling(polecat, issue1)
+PM --> CLI : assigned
+
+== Phase 3: Work Completion & Merge ==
+
+WIT -> WIT : Polecat completes issue1
+WIT -> REF : MERGE_READY(issue1)
+REF -> REF : ProcessMR → Merge
+REF -> PROTO : MERGED(issue1)
+
+== Phase 4: Convoy Feeding (Event-Driven) ==
+
+REF -> PROTO : CONVOY_NEEDS_FEEDING(convoyID, issue1)
+PROTO -> WIT : Deliver via mail
+
+WIT -> CSR : CheckConvoysForIssue(store, issueID)
+CSR -> BD : Query convoy dependencies
+CSR -> CSR : ResolveIssues across rigs\n(cross-database resolution)
+
+alt Convoy Incomplete
+    CSR -> CSR : feedNextReadyIssue()
+    note right of CSR
+      Ready = open + no assignee
+      + not blocked + slingable
+      (task, bug, feature, chore)
+      NOT: epic, decision, message
+    end note
+    CSR -> SCHED : Dispatch next issue
+    SCHED -> PM : Sling(polecat, issue2)
+else All Issues Closed
+    CSR -> BD : bd close <convoy>
+    note right of BD : Convoy complete!
+end
+
+== Phase 5: Mountain Failure Tracking ==
+
+note over WIT
+  If polecat fails on issue N times:
+  • Regular convoy: log warning
+  • Mountain convoy: auto-skip
+    after MountainMaxFailures (3)
+end note
+
+WIT -> WIT : TrackConvoyFailure(issueID)
+alt Mountain & failures >= 3
+    WIT -> WIT : Skip issue, feed next
+else Regular convoy
+    WIT -> WIT : Log warning, surface data
+end
+
+@enduml

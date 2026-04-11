@@ -1,0 +1,243 @@
+@startuml class_protocol
+title Gastown — Protocol & Communication Type Hierarchy
+
+package "protocol/" {
+    enum MessageType {
+        MERGE_READY
+        MERGED
+        MERGE_FAILED
+        FIX_NEEDED
+        REWORK_REQUEST
+        CONVOY_NEEDS_FEEDING
+    }
+    
+    class MergeReadyPayload {
+        + Branch : string
+        + Issue : string
+        + Polecat : string
+        + Rig : string
+        + Verified : bool
+        + Timestamp : time.Time
+    }
+    
+    class MergedPayload {
+        + Branch : string
+        + Issue : string
+        + MergedAt : time.Time
+        + MergeCommit : string
+        + TargetBranch : string
+    }
+    
+    class FixNeededPayload {
+        + Branch : string
+        + Issue : string
+        + FailureType : string
+        + Error : string
+        + MRBeadID : string
+        + AttemptNumber : int
+    }
+    
+    class ReworkRequestPayload {
+        + Branch : string
+        + Issue : string
+        + ConflictFiles : []string
+        + Instructions : string
+    }
+    
+    class ConvoyNeedsFeedingPayload {
+        + ConvoyID : string
+        + SourceIssue : string
+        + MergedAt : time.Time
+    }
+    
+    class HandlerRegistry {
+        - handlers : map[MessageType]Handler
+        --
+        + Register(msgType, handler)
+        + Handle(msg) : error
+        + CanHandle(msg) : bool
+        + ProcessProtocolMessage(msg) : (bool, error)
+    }
+    
+    interface WitnessHandler {
+        + HandleMerged(payload) : error
+        + HandleMergeFailed(payload) : error
+        + HandleReworkRequest(payload) : error
+    }
+    
+    interface RefineryHandler {
+        + HandleMergeReady(payload) : error
+    }
+    
+    class DefaultWitnessHandler {
+        + Rig : string
+        + WorkDir : string
+        + Router : *mail.Router
+    }
+    
+    class DefaultRefineryHandler {
+        + Rig : string
+        + WorkDir : string
+        + Router : *mail.Router
+    }
+    
+    HandlerRegistry o-- MessageType
+    WitnessHandler <|.. DefaultWitnessHandler
+    RefineryHandler <|.. DefaultRefineryHandler
+}
+
+package "mail/" {
+    enum Priority {
+        Low
+        Normal
+        High
+        Urgent
+    }
+    
+    enum MailMessageType {
+        Task
+        Escalation
+        Scavenge
+        Notification
+        Reply
+    }
+    
+    enum Delivery {
+        Queue
+        Interrupt
+    }
+    
+    enum RecipientType {
+        Agent
+        Queue
+        Channel
+    }
+    
+    class Message {
+        + ID : string
+        + From : string
+        + To : string
+        + Subject : string
+        + Body : string
+        + Timestamp : time.Time
+        + Read : bool
+        + Priority : Priority
+        + Type : MailMessageType
+        + Delivery : Delivery
+        + ThreadID : string
+        + ReplyTo : string
+        + CC : []string
+        + Channel : string
+        + ClaimedBy : string
+        + DeliveryState : string
+    }
+    
+    class Mailbox {
+        - identity : string
+        - workDir : string
+        - store : beadsdk.Storage
+        --
+        + List() : ([]*Message, error)
+        + Get(id) : (*Message, error)
+        + Close(id) : error
+        + MarkRead(id) : error
+    }
+    
+    class Router {
+        - workDir : string
+        - townRoot : string
+        - tmux : *tmux.Tmux
+        --
+        + Send(msg) : error
+        + WaitPendingNotifications()
+    }
+    
+    class Resolver {
+        - beads : *beads.Beads
+        - townRoot : string
+        --
+        + Resolve(address) : ([]Recipient, error)
+    }
+    
+    class Recipient {
+        + Address : string
+        + Type : RecipientType
+        + OriginalName : string
+    }
+    
+    Message *-- Priority
+    Message *-- MailMessageType
+    Message *-- Delivery
+    Router --> Resolver
+    Router --> Mailbox
+    Recipient *-- RecipientType
+}
+
+package "nudge/" {
+    class QueuedNudge {
+        + Sender : string
+        + Message : string
+        + Priority : string
+        + Timestamp : time.Time
+        + ExpiresAt : time.Time
+        + DeliverAfter : time.Time
+    }
+    
+    note right of QueuedNudge
+      Max depth: 50 per session
+      Normal TTL: 30 min
+      Urgent TTL: 2 hours
+      Path: .runtime/nudge_queue/<session>/
+    end note
+}
+
+package "witness/" {
+    enum ProtocolType {
+        ProtoPolecatDone
+        ProtoLifecycleShutdown
+        ProtoHelp
+        ProtoMerged
+        ProtoMergeFailed
+        ProtoMergeReady
+        ProtoHandoff
+        ProtoSwarmStart
+        ProtoDispatchAttempt
+        ProtoDispatchOK
+        ProtoDispatchFail
+        ProtoIdlePassivated
+    }
+    
+    class PolecatDonePayload {
+        + PolecatName : string
+        + Exit : string
+        + IssueID : string
+        + Branch : string
+        + Gate : string
+        + MRFailed : bool
+        + PushFailed : bool
+    }
+    
+    class HelpPayload {
+        + Topic : string
+        + Agent : string
+        + IssueID : string
+        + Problem : string
+        + Tried : string
+        + Assessment : *HelpAssessment
+    }
+    
+    class HelpAssessment {
+        + Category : HelpCategory
+        + Severity : HelpSeverity
+        + SuggestTo : string
+        + Rationale : string
+    }
+}
+
+' Cross-package relationships
+protocol.HandlerRegistry ..> mail.Message : dispatches
+protocol.DefaultWitnessHandler --> mail.Router : sends via
+protocol.DefaultRefineryHandler --> mail.Router : sends via
+mail.Router ..> nudge.QueuedNudge : interrupt delivery
+
+@enduml

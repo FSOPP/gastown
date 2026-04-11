@@ -1,0 +1,85 @@
+@startuml state_convoy
+title Gastown — Convoy State Machine
+
+[*] --> Staged : bd create --type=convoy
+
+state "Staged" as STAGED #LightGray {
+    state "Add Dependencies" as AD
+    state "Configure Params" as CP
+    AD : bd dep add <convoy> <issue>
+    CP : Set convoy fields
+}
+
+STAGED --> Open : bd update --status=open
+
+state "Open" as OPEN #LightGreen {
+    state "Dispatching" as DISP
+    state "Feeding" as FEED
+    state "Waiting" as WAIT
+
+    DISP : PlanDispatch() selects\nready issues for sling
+    DISP --> FEED : Issue completes\n(CONVOY_NEEDS_FEEDING)
+    FEED --> WAIT : Next issue fed\nto polecat
+    WAIT --> FEED : Polecat completes\nanother issue
+    WAIT --> DISP : Scheduler cycle\nfinds ready work
+    
+    state "Issue States" as IS {
+        state "Ready" as IR #White
+        state "Assigned" as IA #LightBlue
+        state "In Progress" as IIP #LightYellow
+        state "Completed" as IC #LightGreen
+        state "Failed" as IF #Salmon
+        state "Skipped" as ISK #LightGray
+        
+        IR --> IA : Sling(polecat, issue)
+        IA --> IIP : Agent working
+        IIP --> IC : POLECAT_DONE (success)
+        IIP --> IF : POLECAT_DONE (failure)
+        IF --> IR : Redispatch
+        IF --> ISK : Mountain max failures (3)
+    }
+}
+
+OPEN --> Closed : All tracked issues closed\n(CheckConvoysForIssue)
+' Also can be manually closed
+OPEN --> Closed : bd close <convoy>
+
+state "Closed" as CLOSED #DarkGray {
+    state "Complete" as COMP
+}
+
+CLOSED --> [*]
+
+note right of OPEN
+  **Issue Readiness:**
+  open + no assignee + not blocked
+  + slingable type (task/bug/feature/chore)
+  
+  **Blocking Dependencies:**
+  • blocks (hard blocker)
+  • conditional-blocks
+  • waits-for (async)
+  • merge-blocks (requires merged code)
+  
+  **Non-blocking:**
+  • parent-child (leaf tasks proceed)
+end note
+
+note right of FEED
+  **Reactive Feeding:**
+  Triggered by CONVOY_NEEDS_FEEDING
+  event from Refinery after merge.
+  
+  Cross-rig resolution via
+  StoreResolver for multi-DB
+  dependency tracking.
+end note
+
+note left of ISK
+  **Mountain Convoy Failure:**
+  After MountainMaxFailures (3)
+  consecutive failures on same
+  issue → auto-skip, feed next
+end note
+
+@enduml

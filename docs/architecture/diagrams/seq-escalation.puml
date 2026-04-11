@@ -1,0 +1,86 @@
+@startuml seq_escalation
+title Escalation Flow — Severity Routing & Handler Dispatch
+
+actor "Any Agent" as AGENT
+participant "Witness" as WIT
+participant "HelpPayload\nAssessment" as HELP
+participant "Mail\nRouter" as MAIL
+participant "Mayor" as MAYOR
+participant "Deacon" as DEACON
+participant "Human\nOverseer" as HUMAN
+participant "Events\nLog" as EVENTS
+
+== Step 1: Agent Requests Help ==
+
+AGENT -> WIT : HELP message via mail
+note right of AGENT
+  HelpPayload:
+  • Topic (what needs help)
+  • Agent (who's asking)
+  • IssueID (context)
+  • Problem (description)
+  • Tried (what was attempted)
+end note
+
+== Step 2: Witness Assesses Severity ==
+
+WIT -> HELP : Classify help request
+HELP -> HELP : Determine:\n  Category: decision|help|blocked|\n    failed|emergency|lifecycle\n  Severity: critical(P0)|high(P1)|medium(P2)\n  SuggestTo: target role
+
+== Step 3: Route by Severity ==
+
+alt Critical (P0) — Emergency / Lifecycle
+    WIT -> MAIL : Send to Mayor (urgent, interrupt)
+    MAIL -> MAYOR : Deliver with interrupt
+    WIT -> MAIL : Send to Human (--human flag)
+    MAIL -> HUMAN : Notify overseer
+    WIT -> EVENTS : Log emergency escalation
+    
+else High (P1) — Blocked / Failed
+    WIT -> MAIL : Send to Mayor (high priority)
+    MAIL -> MAYOR : Deliver to inbox
+    
+    alt Redispatch Possible
+        WIT -> DEACON : Trigger redispatch
+        note right of DEACON
+          Deacon tracks:
+          • Attempt count per bead
+          • Cooldown between retries
+          • Max attempts before full escalation
+        end note
+    end
+    WIT -> EVENTS : Log high-priority escalation
+
+else Medium (P2) — Decision / Help
+    WIT -> MAIL : Send to SuggestedTarget
+    note right of MAIL
+      SuggestTo may be:
+      • Another polecat (peer help)
+      • Crew member (human input)
+      • Witness itself (self-resolve)
+    end note
+    WIT -> EVENTS : Log medium escalation
+end
+
+== Step 4: Redispatch Escalation Path ==
+
+DEACON -> DEACON : LoadRedispatchState()
+alt Attempts < MaxAttempts
+    DEACON -> DEACON : Redispatch to different rig
+    DEACON -> DEACON : RecordAttempt(targetRig)
+else Attempts >= MaxAttempts
+    DEACON -> MAYOR : Full escalation\n(all retries exhausted)
+    DEACON -> DEACON : RecordEscalation()
+end
+
+== Step 5: Mountain Convoy Failure ==
+
+note over WIT
+  Mountain tracking (3-strike rule):
+  If same issue fails 3+ times
+  in a mountain convoy:
+  → Auto-skip, feed next issue
+  → Log as mountain failure
+end note
+
+@enduml

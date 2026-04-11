@@ -1,0 +1,80 @@
+@startuml seq_mail_flow
+title Mail Flow — Send → Route → Deliver → Read
+
+actor "Sender Agent" as SENDER
+participant "Mail\nRouter" as ROUTER
+participant "Address\nResolver" as RESOLVER
+participant "Mailbox\n(Beads)" as MBOX
+participant "Nudge\nQueue" as NUDGE
+participant "TMux\nSession" as TMUX
+participant "Recipient\nAgent" as RECV
+
+== Phase 1: Message Construction ==
+
+SENDER -> ROUTER : Send(NewMessage(from, to, subject, body))
+note right of SENDER
+  Message types: Task, Escalation,
+  Scavenge, Notification, Reply
+  Delivery: Queue (poll) or Interrupt (inject)
+end note
+
+== Phase 2: Address Resolution ==
+
+ROUTER -> RESOLVER : Resolve(address)
+note right of RESOLVER
+  Address formats:
+  • rig/role (e.g. gastown/witness)
+  • rig/crew/name
+  • rig/polecats/name
+  • queue:name (claim-based)
+  • channel:name (broadcast)
+  • group:name (config expansion)
+end note
+RESOLVER --> ROUTER : []Recipient{Address, Type}
+
+== Phase 3: Delivery ==
+
+loop for each recipient
+    ROUTER -> MBOX : Write message to recipient mailbox
+    MBOX -> MBOX : Create bead with\ndelivery:pending label
+    
+    alt Delivery = Interrupt (Urgent/Lifecycle)
+        ROUTER -> NUDGE : QueueNudge(session, message)
+        NUDGE -> TMUX : Inject into session
+        TMUX --> RECV : Message appears in terminal
+    else Delivery = Queue (Normal)
+        note right of MBOX
+          Agent polls with:
+          gt mail inbox / gt mail check
+        end note
+    end
+end
+
+== Phase 4: Reading & Acknowledgment ==
+
+RECV -> MBOX : List() — fetch open messages
+MBOX --> RECV : []*Message
+RECV -> MBOX : MarkRead(id)
+MBOX -> MBOX : Add "read" label
+
+== Phase 5: Two-Phase Delivery Tracking ==
+
+note over MBOX
+  Phase 1 (Send): delivery:pending label
+  Phase 2 (Ack): delivery-acked-by:<recipient>
+                  delivery-acked-at:<timestamp>
+                  delivery:acked
+end note
+
+RECV -> MBOX : AcknowledgeDeliveryBead(beadID, identity)
+MBOX -> MBOX : Update labels:\n  delivery:acked\n  delivery-acked-by:identity
+
+== Thread & Reply Support ==
+
+RECV -> ROUTER : Send(NewReplyMessage(from, to, subject, body, original))
+note right of ROUTER
+  ReplyTo = original.ID
+  ThreadID = original.ThreadID
+end note
+
+@enduml

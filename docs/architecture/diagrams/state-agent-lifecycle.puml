@@ -1,0 +1,121 @@
+@startuml state_agent_lifecycle
+title Gastown — Agent Session Lifecycle State Machine
+
+[*] --> Unallocated : Name available\nin pool
+
+state "Unallocated" as UNALLOC #LightGray {
+    state "Name in Pool" as NIP
+}
+
+UNALLOC --> Creating : AllocateAndAdd()
+
+state "Creating" as CREATING #LightBlue {
+    state "Allocate Name" as AN
+    state "Create Worktree" as CW
+    state "Create Agent Bead" as CB
+    AN --> CW : NamePool.Next()
+    CW --> CB : git worktree add
+}
+
+CREATING --> Working : Session started
+
+state "Working" as WORKING #LightGreen {
+    state "Session Active" as SA
+    state "Processing Bead" as PB
+    state "Heartbeat Active" as HA
+    SA --> PB : Sling(issueID)
+    PB --> HA : Touch heartbeat
+    HA --> PB : Continue working
+}
+
+WORKING --> Done : POLECAT_DONE\n(exit=COMPLETED|ESCALATED|DEFERRED)
+WORKING --> Stuck : Agent self-reports\nor heartbeat stale
+WORKING --> Zombie : Session crash +\nno worktree cleanup
+
+state "Done" as DONE #LightYellow {
+    state "Check Pending MR" as CPM
+    state "Create Cleanup Wisp" as CCW
+    CPM --> CCW : Branch pushed
+    CPM --> [*] : No branch → Idle
+}
+
+DONE --> Idle : No pending MR\nor merge complete
+DONE --> MergeQueue : MERGE_READY sent
+
+state "MergeQueue" as MQ #Orange {
+    state "Ready" as MQREADY
+    state "Claimed" as MQCLAIMED
+    state "Preparing" as MQPREP
+    state "Prepared" as MQPREPD
+    state "Merging" as MQMERGE
+    MQREADY --> MQCLAIMED : ClaimMR()
+    MQCLAIMED --> MQPREP : StartPrepare()
+    MQPREP --> MQPREPD : Gates pass
+    MQPREPD --> MQMERGE : MergeStart()
+}
+
+MQ --> Idle : MERGED
+MQ --> Working : FIX_NEEDED\n(in-place fix)
+MQ --> Working : REWORK_REQUEST\n(rebase needed)
+
+state "Idle" as IDLE #LightCyan {
+    state "Session Killed" as SK
+    state "Sandbox Preserved" as SP
+    state "Ready for Reuse" as RFR
+    SK --> SP : Worktree kept
+    SP --> RFR : Available for dispatch
+}
+
+IDLE --> Working : Sling(newIssueID)\n+ Start(session)
+
+state "Stuck" as STUCK #Salmon {
+    state "Help Requested" as HR
+    state "Escalated" as ESC
+    HR --> ESC : Witness assessment
+}
+
+STUCK --> Working : Assistance received
+STUCK --> Idle : Force reset
+
+state "Zombie" as ZOMBIE #Red {
+    state "Inspect" as ZI
+    state "Repair" as ZR
+    ZI --> ZR : Salvageable
+}
+
+ZOMBIE --> Working : RepairWorktree()
+ZOMBIE --> Nuked : Not salvageable
+
+state "Nuked" as NUKED #DarkGray {
+    state "Session Killed" as NK1
+    state "Worktree Removed" as NK2
+    state "Name Released" as NK3
+    state "Bead Closed" as NK4
+    NK1 --> NK2
+    NK2 --> NK3
+    NK3 --> NK4
+}
+
+NUKED --> [*] : Name returned to pool
+
+note right of WORKING
+  **Heartbeat States (v2):**
+  • working — currently executing
+  • idle — between tasks
+  • exiting — shutting down
+  • stuck — needs help
+  
+  **Staleness:**
+  Heartbeat checked by Deacon
+  and Witness for liveness
+end note
+
+note right of IDLE
+  **Persistent Polecat Model (gt-4ac):**
+  • Name persists across cycles
+  • Sandbox (worktree) persists
+  • Session is transient
+  • Identity chain preserved
+end note
+
+@enduml

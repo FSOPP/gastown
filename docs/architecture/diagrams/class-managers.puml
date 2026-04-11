@@ -1,0 +1,248 @@
+@startuml class_managers
+title Gastown — Manager Pattern & Key Type Hierarchy
+
+' ── Abstract Manager Pattern ──
+package "Manager Pattern" {
+    abstract class "«Manager»" as BaseManager {
+        # townRoot : string
+        # rig : *rig.Rig
+        --
+        + SessionName() : string
+        + IsRunning() : (bool, error)
+        + Status() : (*tmux.SessionInfo, error)
+        + Start(...) : error
+        + Stop() : error
+    }
+}
+
+' ── Concrete Managers ──
+package "mayor/" {
+    class MayorManager {
+        - townRoot : string
+        --
+        + CombinedStatus() : (*MayorStatus, error)
+        + IsActive() : (bool, Mode)
+        + StartTMUX(agentOverride) : error
+        + StartACP(ctx, agentOverride, rigName) : error
+        + GetMayorPrime(townRoot) : (string, error)
+    }
+    
+    class MayorStatus {
+        + Active : bool
+        + Mode : Mode
+        + Tmux : *tmux.SessionInfo
+        + ACPPid : int
+    }
+    
+    class CleanupVetoChecker {
+        - townRoot : string
+        --
+        + ShouldVetoCleanup() : (bool, string)
+        + VetoIfActive() : error
+        + CleanupStaleACP() : error
+    }
+    
+    enum Mode {
+        ModeTMUX = "tmux"
+        ModeACP = "acp"
+        ModeBoth = "both"
+        ModeNone = "none"
+    }
+}
+
+package "deacon/" {
+    class DeaconManager {
+        - townRoot : string
+        - tmux : tmuxOps
+    }
+    
+    class Heartbeat {
+        + Timestamp : time.Time
+        + Cycle : int64
+        + LastAction : string
+        + HealthyAgents : int
+        + UnhealthyAgents : int
+        --
+        + Age() : time.Duration
+        + IsFresh() : bool
+        + IsStale() : bool
+        + IsVeryStale() : bool
+    }
+    
+    class AgentHealthState {
+        + AgentID : string
+        + ConsecutiveFailures : int
+        + ForceKillCount : int
+        --
+        + RecordPing()
+        + RecordResponse()
+        + RecordFailure()
+        + IsInCooldown() : bool
+    }
+    
+    class RedispatchState {
+        + Convoys : map[string]*BeadRedispatchState
+        --
+        + GetBeadState(beadID) : *BeadRedispatchState
+    }
+}
+
+package "witness/" {
+    class WitnessManager {
+        - rig : *rig.Rig
+        --
+        + IsHealthy(maxInactivity) : ZombieStatus
+    }
+    
+    class MessageDeduplicator {
+        - processed : sync.Map
+        --
+        + AlreadyProcessed(messageID) : bool
+        + Size() : int
+    }
+    
+    class HandlerResult {
+        + MessageID : string
+        + ProtocolType : ProtocolType
+        + Handled : bool
+        + Action : string
+        + Error : error
+    }
+}
+
+package "refinery/" {
+    class RefineryManager {
+        - rig : *rig.Rig
+        - workDir : string
+    }
+    
+    class Engineer {
+        - rig : *rig.Rig
+        - beads : *beads.Beads
+        - git : *git.Git
+        - config : *MergeQueueConfig
+        --
+        + LoadConfig() : error
+        + ProcessMRInfo(ctx, mr) : ProcessResult
+        + ListReadyMRs() : ([]*MRInfo, error)
+        + AssembleBatch(readyMRs, config) : []*MRInfo
+        + ProcessBatch(ctx, batch, target, cfg) : *BatchResult
+        + ClaimMR(mrID, workerID) : error
+    }
+    
+    class MRInfo {
+        + ID : string
+        + Branch : string
+        + Priority : int
+        + RetryCount : int
+        + ConvoyID : string
+        + PreVerified : bool
+        --
+        + Score() : float64
+    }
+    
+    enum MRPhase {
+        Ready
+        Claimed
+        Preparing
+        Prepared
+        Merging
+        Merged
+        Rejected
+        Failed
+    }
+}
+
+package "polecat/" {
+    class PolecatManager {
+        - rig : *rig.Rig
+        - git : *git.Git
+        - beads : *beads.Beads
+        - namePool : *NamePool
+        - tmux : *tmux.Tmux
+        --
+        + AllocateAndAdd(opts) : (string, *Polecat, error)
+        + Sling(name, issueID) : error
+        + Done(name, exit, ...) : error
+        + Remove(name, opts) : error
+        + List() : ([]Polecat, error)
+    }
+    
+    class SessionManager {
+        - tmux : *tmux.Tmux
+        - rig : *rig.Rig
+        --
+        + Start(polecat, opts) : error
+        + Stop(polecat, force) : error
+        + Inject(polecat, message) : error
+        + Capture(polecat, lines) : (string, error)
+    }
+    
+    class NamePool {
+        + RigName : string
+        + Theme : string
+        + MaxSize : int
+        --
+        + Next() : (string, error)
+        + Reconcile(rigPath) : error
+        + Load() : error
+        + Save() : error
+    }
+    
+    class Polecat {
+        + Name : string
+        + Rig : string
+        + State : State
+        + ClonePath : string
+        + Branch : string
+        + Issue : string
+    }
+    
+    enum State {
+        Working
+        Idle
+        Done
+        Stuck
+        Zombie
+    }
+}
+
+package "agent/" {
+    class "StateManager<T>" as StateManager {
+        - state : T
+        - mu : sync.RWMutex
+        - defaultFactory : func() T
+        --
+        + Get() : T
+        + Set(state T)
+        + Update(fn func(T) T)
+    }
+}
+
+' ── Relationships ──
+BaseManager <|.. MayorManager
+BaseManager <|.. DeaconManager
+BaseManager <|.. WitnessManager
+BaseManager <|.. RefineryManager
+
+MayorManager *-- MayorStatus
+MayorManager *-- Mode
+MayorManager ..> CleanupVetoChecker
+
+DeaconManager *-- Heartbeat
+DeaconManager *-- AgentHealthState
+DeaconManager *-- RedispatchState
+
+WitnessManager *-- MessageDeduplicator
+WitnessManager ..> HandlerResult
+
+RefineryManager *-- Engineer
+Engineer *-- MRInfo
+MRInfo *-- MRPhase
+
+PolecatManager *-- NamePool
+PolecatManager *-- Polecat
+PolecatManager ..> SessionManager
+Polecat *-- State
+
+@enduml

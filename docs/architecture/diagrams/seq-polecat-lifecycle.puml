@@ -1,0 +1,90 @@
+@startuml seq_polecat_lifecycle
+title Polecat Lifecycle — Spawn → Work → Merge → Idle/Nuke
+
+actor "gt CLI" as CLI
+participant "Scheduler" as SCHED
+participant "NamePool" as POOL
+participant "Polecat\nManager" as PM
+participant "Git" as GIT
+participant "SessionManager" as SM
+participant "TMux" as TMUX
+participant "Witness" as WIT
+participant "Mail\nRouter" as MAIL
+participant "Refinery\nEngineer" as REF
+participant "Beads" as BD
+
+== Phase 1: Allocation & Creation ==
+
+CLI -> SCHED : PlanDispatch(available_work)
+SCHED --> CLI : DispatchPlan{bead, rig}
+CLI -> PM : AllocateAndAdd(opts)
+PM -> POOL : Next()
+POOL --> PM : name (e.g. "furiosa")
+PM -> GIT : AddWorktree(name, branch)
+GIT --> PM : clonePath
+PM -> BD : CreateAgentBead(name, rig)
+BD --> PM : beadID
+PM --> CLI : (name, *Polecat{Working})
+
+== Phase 2: Session Spawn & Work Assignment ==
+
+CLI -> PM : Sling(name, issueID)
+PM -> BD : AssignBeadToIssue(name, issueID)
+CLI -> SM : Start(name, SessionStartOptions)
+SM -> TMUX : CreateSession(sessionName, workDir)
+TMUX --> SM : session created
+SM -> SM : WaitForAgentReady (poll GT_AGENT_READY)
+SM --> CLI : session running
+
+note right of TMUX
+  Agent works autonomously
+  in TMux session, writing
+  heartbeats periodically
+end note
+
+== Phase 3: Work Completion ==
+
+TMUX -> WIT : POLECAT_DONE (via mail)
+note right of WIT : Parse PolecatDonePayload\n{name, exit, issueID, branch}
+
+alt Pending MR (branch pushed)
+    WIT -> MAIL : MERGE_READY(branch, issue, polecat, rig)
+    MAIL -> REF : Deliver to refinery inbox
+    
+    == Phase 4a: Merge Queue Processing ==
+    
+    REF -> REF : ListReadyMRs → ClaimMR → ProcessBatch
+    REF -> GIT : Merge(branch → main)
+    
+    alt Merge Success
+        REF -> MAIL : MERGED(branch, issue, mergeCommit)
+        MAIL -> WIT : Deliver to witness inbox
+        WIT -> SM : Stop(name)
+        WIT -> PM : SetState(name, Idle)
+        note right of WIT : Sandbox preserved,\nsession killed
+    else Merge Failure
+        REF -> MAIL : FIX_NEEDED(branch, issue, error)
+        MAIL -> SM : Deliver to polecat session
+        note right of SM : Polecat fixes in-place,\nre-submits POLECAT_DONE
+    end
+
+else No MR (clean exit)
+    WIT -> SM : Stop(name)
+    WIT -> PM : SetState(name, Idle)
+end
+
+== Phase 5: Recycling or Nuke ==
+
+alt Re-assignment
+    CLI -> PM : Sling(name, newIssueID)
+    note right of PM : Same polecat, same sandbox
+    CLI -> SM : Start(name, opts)
+else Full Cleanup (Nuke)
+    CLI -> PM : Remove(name, RemoveOptions)
+    PM -> SM : Stop(name, force=true)
+    PM -> GIT : RemoveWorktree(name)
+    PM -> POOL : Release(name)
+    PM -> BD : CloseAgentBead(name)
+end
+
+@enduml
